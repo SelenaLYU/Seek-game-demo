@@ -67,3 +67,27 @@ export function connectRoot(s:PaintingLife,target:'garden'|'lake') {
   if(!wasGrown&&s.grown)return bloomMessage();
   return s.links.garden&&s.links.lake?(s.watered?msg('水已送到种子，借落日的橙色给它们温暖。','Water reaches the seeds. Borrow orange from the sunset to warm them.'):msg('叶脉接通了。借蓝云的颜色给右上方的灰云，让它下雨。','The veins are connected. Borrow blue for the grey cloud at the upper right to make rain.')):msg('一条叶脉接好了，继续点另一端。','One vein is connected. Click the other destination.');
 }
+
+// A suggested gesture, never a gate. Early rain and pre-warming remain valid.
+export type PaintCue = {from:string; to:string; ink:Pigment};
+export const pigmentSource = {orange:'sun',blue:'sky',green:'leaves',purple:'flowers'} as const;
+export function paintCue(s:PaintingLife, selected:Pigment|null, linking:boolean):PaintCue {
+  const pair=(ink:Pigment,to:string):PaintCue=>({from:pigmentSource[ink],to,ink});
+  if(s.complete)return {from:'seal',to:'seal',ink:'orange'};
+  if(s.doorReal){
+    const missing=PIGMENTS.filter(c=>!hasPigment(s,c,(c+'Socket') as LifeTarget));
+    const c=selected&&missing.includes(selected)?selected:missing[0];
+    return pair(c,c+'Socket');
+  }
+  if(linking||hasPigment(s,'green','roots')&&!(s.links.garden&&s.links.lake)&&!selected)
+    return {from:'roots',to:s.links.garden?'lake':'garden',ink:'green'};
+  if(selected==='blue'&&!s.rainStarted&&(!s.awake||s.lifted))return pair('blue','cloud');
+  if(selected==='orange'&&s.awake&&!hasPigment(s,'orange','garden'))return pair('orange','garden');
+  if(!s.awake)return pair('orange','whale');
+  if(!s.lifted)return pair('blue','whale');
+  if(!hasPigment(s,'green','roots'))return pair('green','roots');
+  if(!s.links.garden||!s.links.lake)return {from:'roots',to:s.links.garden?'lake':'garden',ink:'green'};
+  if(!s.rainStarted)return pair('blue','cloud');
+  if(!s.grown)return pair('orange','garden');
+  return pair('purple',s.treeReal?'reflectionDoor':'reflectionTree');
+}

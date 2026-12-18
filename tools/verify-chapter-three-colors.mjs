@@ -18,25 +18,14 @@ const borrow=async(c,target)=>{await node(sources[c]);assert.equal(await read(s+
 const state=()=>read(s+'.state');
 const shot=async name=>{const r=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync('node_modules/.cache/chapter3-review/'+name+'.png',Buffer.from(r.data,'base64'));};
 const until=async(expression,description)=>{for(let i=0;i<160;i++){if(await read(expression))return;await wait(100);}assert.fail(description);};
-const finishIntro=()=>until(s+'.introActive===false','intro should disappear automatically');
-const reset=async()=>{await button('[data-reset]');await wait(250);await finishIntro();};
+const reset=async()=>{await button('[data-reset]');await wait(250);};
 try{
  await send('Runtime.enable');await send('Page.enable');
  await send('Page.navigate',{url:(process.env.SEEK_PREVIEW_URL||'http://127.0.0.1:5176/')+'?scene=chapter3-colors'});
  for(let i=0;i<100;i++){if(await read("!!window.__game?.scene.getScene('chapter3-colors')?.art"))break;await wait(100);}
  await wait(750);fs.mkdirSync('node_modules/.cache/chapter3-review',{recursive:true});
- assert.equal(await read(s+'.introActive'),true);
- await node('sun');assert.equal(await read(s+'.selected'),null,'intro blocks painting');
- const lines=['这是一个失去色彩的世界。','不同的颜色，拥有不同的能力。','借来画中的颜色，点亮这个世界。'];
- for(let i=0;i<3;i++){
-  await until(s+'.introLine==='+i,'intro sentence '+i);await wait(700);
-  assert.equal(await read("document.querySelector('[data-intro-zh]').textContent"),lines[i]);
-  assert.ok(await read("Number(document.querySelector('[data-intro-line]').style.opacity)>.5"),'sentence fades in');
-  await shot('colors-intro-'+i);
-  await until(s+'.introElapsed>='+((i*3.4)+3.05),'sentence fades out');
-  assert.ok(await read("Number(document.querySelector('[data-intro-line]').style.opacity)<.4"),'sentence fades out before the next');
- }
- await finishIntro();await shot('colors-start');
+ assert.equal(await read("document.querySelector('[data-help], [data-hint]')"),null);
+ await shot('colors-start');
  assert.equal(await read("document.querySelector('[data-color-intro]')"),null);
  assert.equal(await read("document.querySelector('[data-palette], [data-color], [data-return], [data-life]')"),null,'no palette or progress labels');
  assert.equal(await read(s+".children.list.filter(o=>o.type==='Text').length"),0,'no object captions');
@@ -78,9 +67,8 @@ try{
  assert.equal(await read(s+'.selected'),null);assert.deepEqual(await state(),beforeCancel,'cancelling never removes paint');
  await reset();
  assert.equal(await read(s+".hotspots.some(h=>h.id==='leaves'||h.id==='flowers')"),false,'unrevealed sources are absent');
- await button('[data-help]');assert.equal(await read("document.querySelector('[data-hint]').hidden"),false,'hints require an explicit click');
- await node('sun');assert.equal(await read("document.querySelector('[data-hint]').hidden"),true,'hint clears on interaction');
+ await node('sun');
  await at(130,510);assert.ok((await state()).awake,'whale tail is clickable');
  await reset();
- console.log('PASS: sequential fading introduction, input gating, no captions or palette, scenery-only full solve, persistent paint, rain, flowers, hints and reset.');
+ console.log('PASS: immediate input, no captions or palette, scenery-only full solve, persistent paint, rain, flowers and reset.');
 }finally{ws.close();}

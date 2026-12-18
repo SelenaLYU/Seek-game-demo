@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newPaintingLife,applyPigment,connectRoot,hasPigment,pigmentAvailable,PIGMENTS} from '../src/gameplay/paintingLife.ts';
+import {paintCue,newPaintingLife,applyPigment,connectRoot,hasPigment,pigmentAvailable,PIGMENTS} from '../src/gameplay/paintingLife.ts';
 function awaken(){
  const s=newPaintingLife();applyPigment(s,'orange','whale');applyPigment(s,'blue','whale');
  applyPigment(s,'green','roots');connectRoot(s,'garden');connectRoot(s,'lake');return s;
@@ -57,4 +57,29 @@ test('all four matching sockets finish the world without draining any coloured d
  assert.ok(s.complete&&s.grown&&s.lifted&&s.rainStarted);
  for(const c of PIGMENTS)for(const target of earlier[c])assert.ok(hasPigment(s,c,target));
  const final=structuredClone(s);applyPigment(s,'purple','reflectionFlower');connectRoot(s,'garden');assert.deepEqual(s,final);
+});
+
+test('wordless cues can lead through every required gesture, including both roots',()=>{
+ const s=newPaintingLife();
+ for(let step=0;step<16&&!s.complete;step++){
+   const cue=paintCue(s,null,false);
+   if(cue.from==='roots')connectRoot(s,cue.to);
+   else {
+     assert.ok(pigmentAvailable(s,cue.ink));
+     assert.equal(paintCue(s,cue.ink,false).to,cue.to);
+     applyPigment(s,cue.ink,cue.to);
+     assert.ok(hasPigment(s,cue.ink,cue.to));
+   }
+ }
+ assert.ok(s.complete);
+ assert.equal(paintCue(s,null,false).from,'seal');
+});
+test('visual cues adapt to early rain, pre-warmed seeds and out-of-order sockets',()=>{
+ const s=newPaintingLife();
+ applyPigment(s,'blue','cloud');applyPigment(s,'orange','garden');
+ assert.equal(paintCue(s,null,false).to,'whale');
+ const g=grow();applyPigment(g,'purple','reflectionTree');applyPigment(g,'purple','reflectionDoor');
+ assert.equal(paintCue(g,'green',false).to,'greenSocket');
+ applyPigment(g,'blue','blueSocket');
+ assert.equal(paintCue(g,null,false).to,'orangeSocket');
 });
