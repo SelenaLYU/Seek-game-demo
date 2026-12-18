@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import backgroundUrl from '../../art/chapter3/painting-world/phase1/valley-flat-ground.webp?url';
 import atlasUrl from '../../art/chapter3/painting-world/phase1/valley-flat-scenery.webp?url';
-import { alignedPoint, projectPoint, projectGround, isAligned, seamPoints, CROP, REST, START, PAINTING_MARK as MARK, PAINTING_WIDTH as W, PAINTING_HEIGHT as H, type Point } from '../gameplay/paintingPerspective';
+import { alignedPoint, valleyProjection, isAligned, seamPoints, CROP, REST, START, PAINTING_MARK as MARK, PAINTING_WIDTH as W, PAINTING_HEIGHT as H, type Point } from '../gameplay/paintingPerspective';
 
 const BG='painting-valley-underpaint-v3',ATLAS='painting-valley-patches-v3',SURFACE='painting-valley-projection-v3';
 const COLS=24,ROWS=16;
@@ -16,7 +16,7 @@ export default class ChapterThreePaintingScene extends Phaser.Scene {
   private meshes:Phaser.GameObjects.Mesh[]=[];
   private indices:number[]=[];
   private patches:Patch[]=[];
-  private lastState=''; private hud!:HTMLDivElement;
+  private lastX=NaN;private lastY=NaN; private hud!:HTMLDivElement;
 
   constructor(){super('chapter3-painting');}
   preload(){
@@ -25,7 +25,7 @@ export default class ChapterThreePaintingScene extends Phaser.Scene {
   }
   create(){
     this.handle={...START};this.active=-1;this.pointerId=-1;
-    this.solved=this.collected=false;this.elapsed=0;this.alignedFor=0;this.readyAt=Infinity;this.lastState='';
+    this.solved=this.collected=false;this.elapsed=0;this.alignedFor=0;this.readyAt=Infinity;this.lastX=this.lastY=NaN;
     this.cameras.main.resetFX();this.cameras.main.setBackgroundColor('#d9d6c3');
     const margin=this.add.graphics().setDepth(20);
     const fit=()=>{
@@ -46,7 +46,7 @@ export default class ChapterThreePaintingScene extends Phaser.Scene {
     this.hud.querySelector('[data-reset]')!.addEventListener('click',()=>{
       if(this.collected)return;
       this.cancel();this.solved=false;this.readyAt=Infinity;
-      this.tweens.killTweensOf(this.handle);this.handle={...START};
+      this.tweens.killTweensOf(this.handle);this.tweens.add({targets:this.handle,...START,duration:260,ease:'Sine.InOut'});
     });
     this.input.on('pointerdown',this.down,this);this.input.on('pointermove',this.move,this);
     this.input.on('pointerup',this.up,this);this.input.on('pointerupoutside',this.cancel,this);
@@ -95,7 +95,8 @@ export default class ChapterThreePaintingScene extends Phaser.Scene {
       }return;
     }
     if(this.active!==-1)return;
-    if(Math.hypot(q.x-this.handle.x,q.y-this.handle.y)>=43)return;
+    if(q.x<0||q.y<0||q.x>W||q.y>H)return;
+    this.tweens.killTweensOf(this.handle);
     this.active=0;this.pointerId=p.id;
     this.offset={x:this.handle.x-q.x,y:this.handle.y-q.y};
   }
@@ -104,6 +105,8 @@ export default class ChapterThreePaintingScene extends Phaser.Scene {
     const q=this.cameras.main.getWorldPoint(p.x,p.y);
     this.handle.x=Phaser.Math.Clamp(q.x+this.offset.x,300,850);
     this.handle.y=Phaser.Math.Clamp(q.y+this.offset.y,215,485);
+    // Absorb travel beyond the edge so reversing direction responds immediately.
+    this.offset.x=this.handle.x-q.x;this.offset.y=this.handle.y-q.y;
   }
   private cancel(){this.active=-1;this.pointerId=-1;this.alignedFor=0;}
   private up(p:Phaser.Input.Pointer){
@@ -112,8 +115,8 @@ export default class ChapterThreePaintingScene extends Phaser.Scene {
   }
   private completeAlignment(){
     if(this.solved)return;
-    this.cancel();this.solved=true;this.readyAt=this.elapsed+.6;
-    this.tweens.add({targets:this.handle,x:REST.x,y:REST.y,duration:500,ease:'Sine.Out'});
+    this.cancel();this.solved=true;this.readyAt=this.elapsed+.30;
+    this.tweens.add({targets:this.handle,x:REST.x,y:REST.y,duration:280,ease:'Sine.Out'});
   }
   private prepareMeshes(){
     this.indices=[];this.meshes=[];
@@ -126,7 +129,8 @@ export default class ChapterThreePaintingScene extends Phaser.Scene {
       patch.source.forEach(p=>uvs.push(p.x/(patch.image?.width??1586),p.y/(patch.image?.height??992)));
       if(patch.image)this.textures.addCanvas(SURFACE+i,patch.image);
       const mesh=this.add.mesh(0,0,i===3?BG:SURFACE+i);
-      mesh.setSize(W,H);mesh.setOrtho(W,H);mesh.hideCCW=false;
+      // Already projected in 2D: bypass Phaser's next-frame 3D transform and depth sort.
+      mesh.setSize(W,H);mesh.removeFromUpdateList();mesh.hideCCW=false;
       mesh.addVertices(vertices,uvs,this.indices);
       mesh.setDepth(i===3?0:i===1?1:i===2?2:3);
       this.meshes[i]=mesh;
@@ -134,20 +138,24 @@ export default class ChapterThreePaintingScene extends Phaser.Scene {
 
   }
   private renderLandscape(){
-    const state=JSON.stringify(this.handle);if(state===this.lastState)return;this.lastState=state;
-    // Shared GPU triangle edges avoid Canvas clip antialias seams and alpha overlap.
+    if(this.handle.x===this.lastX&&this.handle.y===this.lastY)return;
+    this.lastX=this.handle.x;this.lastY=this.handle.y;
+    const projection=valleyProjection(this.handle);
     for(let i=0;i<4;i++){
-      const dest=this.patches[i].base.map(p=>i===3?projectGround(p,this.handle):projectPoint(p,i,this.handle));
-      const mesh=this.meshes[i];
-      mesh.vertices.forEach((v,j)=>{const q=dest[this.indices[j]];v.x=q.x;v.y=-q.y;});
-      mesh.setOrtho(W,H);
+      // The UVs were uploaded at creation. Reuse source points as scratch storage.
+      const {base,source}=this.patches[i],vertices=this.meshes[i].vertices;
+      for(let j=0;j<base.length;j++)projection.layer(base[j],i,source[j]);
+      for(let j=0;j<vertices.length;j++){
+        const q=source[this.indices[j]],v=vertices[j];
+        v.vx=v.x=q.x;v.vy=q.y;v.y=-q.y;
+      }
     }
   }
   update(_t:number,delta:number){
     this.elapsed+=delta/1000;if(!this.art)return;
     if(!this.solved&&this.active>=0&&isAligned(this.handle)){
       this.alignedFor+=Math.min(delta/1000,.05);
-      if(this.alignedFor>=.45)this.completeAlignment();
+      if(this.alignedFor>=.32)this.completeAlignment();
     }else this.alignedFor=0;
     this.renderLandscape();
     const g=this.art;g.clear();

@@ -50,25 +50,40 @@ export function alignedPoint(p:Point,layer:number):Point {
 
 // One camera, one vanishing-point control. Scenery remains at different world depths.
 const DEPTHS=[560,1500,950];
-export function projectAtDepth(p:Point,depth:number,handle:Point):Point {
+// One transform per drag frame. Reuse the output point for every mesh node.
+export function valleyProjection(handle:Point){
   const dx=handle.x-REST.x,dy=handle.y-REST.y,f=950;
-  const x=(p.x-PAINTING_MARK.x)*depth/f-dx*.65;
-  const y=(p.y-PAINTING_MARK.y)*depth/f-dy*.55;
-  const z=depth-dy*.5;
   const yaw=dx*.00022,pitch=dy*.00018;
-  const rx=x*Math.cos(yaw)-z*Math.sin(yaw),rz=x*Math.sin(yaw)+z*Math.cos(yaw);
-  const ry=y*Math.cos(pitch)-rz*Math.sin(pitch),zz=y*Math.sin(pitch)+rz*Math.cos(pitch);
-  return {x:PAINTING_MARK.x+f*rx/zz+dx*.45,y:PAINTING_MARK.y+f*ry/zz+dy*.35};
+  const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+  function project(p:Point,depth:number,out:Point){
+    const x=(p.x-PAINTING_MARK.x)*depth/f-dx*.65;
+    const y=(p.y-PAINTING_MARK.y)*depth/f-dy*.55;
+    const z=depth-dy*.5;
+    const rx=x*cy-z*sy,rz=x*sy+z*cy;
+    const ry=y*cp-rz*sp,zz=y*sp+rz*cp;
+    out.x=PAINTING_MARK.x+f*rx/zz+dx*.45;
+    out.y=PAINTING_MARK.y+f*ry/zz+dy*.35;
+    return out;
+  }
+  function layer(p:Point,index:number,out:Point){
+    if(index!==3)return project(p,DEPTHS[index],out);
+    const depth=4000-3300*Math.max(0,Math.min(1,(p.y-210)/(PAINTING_HEIGHT-210)));
+    const edge=Math.sin(Math.PI*p.x/PAINTING_WIDTH)*Math.sin(Math.PI*p.y/PAINTING_HEIGHT);
+    project(p,depth,out);
+    out.x=p.x+(out.x-p.x)*edge;
+    out.y=p.y+(out.y-p.y)*edge;
+    return out;
+  }
+  return {project,layer};
+}
+export function projectAtDepth(p:Point,depth:number,handle:Point):Point {
+  return valleyProjection(handle).project(p,depth,{x:0,y:0});
 }
 export function projectPoint(p:Point,layer:number,handle:Point):Point {
-  return projectAtDepth(p,DEPTHS[layer],handle);
+  return valleyProjection(handle).layer(p,layer,{x:0,y:0});
 }
-/** One continuous ground mesh, pinned only at the canvas perimeter. */
 export function projectGround(p:Point,handle:Point):Point {
-  const depth=4000-3300*Math.max(0,Math.min(1,(p.y-210)/(PAINTING_HEIGHT-210)));
-  const q=projectAtDepth(p,depth,handle);
-  const edge=Math.sin(Math.PI*p.x/PAINTING_WIDTH)*Math.sin(Math.PI*p.y/PAINTING_HEIGHT);
-  return {x:p.x+(q.x-p.x)*edge,y:p.y+(q.y-p.y)*edge};
+  return projectPoint(p,3,handle);
 }
 export function seamPoints(handle:Point):[Point,Point][] {
   return ARC.map((span,i)=>[
