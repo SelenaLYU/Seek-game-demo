@@ -49,3 +49,16 @@ export function belowStreet(x: number, feetY: number): boolean {
   const roadY = x < 1090 ? 820 : x < 1900 ? 865 : x < 2700 ? 910 : 950;
   return feetY > roadY + 70;
 }
+
+// Slow near the top of each swing so a grounded runner can pass under it.
+export function streetSwingAngle(timeMs: number, phase: number) {
+  return 1.57 * Math.tanh(2.1 * Math.sin(timeMs * .00185 + phase));
+}
+
+// A long jump can skip the narrow landing zone at either turn.
+export function streetCheckpoint(current: number, x: number, bottom: number) {
+  if (Math.abs(bottom - 910) < 4 && x > 1980) return 3;
+  if (Math.abs(bottom - 820) < 4 || Math.abs(bottom - 865) < 4) return Math.max(current, 2);
+  if (Math.abs(bottom - 610) < 4) return Math.max(current, 1);
+  return current;
+}

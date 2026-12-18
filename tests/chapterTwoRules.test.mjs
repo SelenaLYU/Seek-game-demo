@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { initialSearchlight, updateLight, isInBeam, belowStreet, DETECTION_MS, LIGHT_ORIGIN } from '../src/gameplay/chapterTwoRules.ts';
+import { streetCheckpoint, streetSwingAngle, initialSearchlight, updateLight, isInBeam, belowStreet, DETECTION_MS, LIGHT_ORIGIN } from '../src/gameplay/chapterTwoRules.ts';
 
 const input = (extra = {}) => ({ x: 700, y: 320, moving: true, covered: false, enabled: true, delta: 50, ...extra });
 const aimed = () => ({ ...initialSearchlight(), angle: Math.atan2(90, 654) });
@@ -65,5 +65,22 @@ test('street recovery catches bottom pits and under-floor pockets but allows nor
   }
   for (const [x, feet] of [[380, 790], [485, 820], [1500, 610], [1500, 865], [2200, 910], [3500, 950]]) {
     assert.equal(belowStreet(x, feet), false);
+  }
+});
+
+test('street turns save long landings and never rewind progress', () => {
+  assert.equal(streetCheckpoint(0, 1330, 610), 1);
+  assert.equal(streetCheckpoint(1, 670, 820), 2);
+  assert.equal(streetCheckpoint(2, 2100, 910), 3);
+  assert.equal(streetCheckpoint(3, 1700, 865), 3);
+  assert.equal(streetCheckpoint(0, 1550, 440), 0);
+});
+
+test('both swings lift above standing head height for a running passage', () => {
+  for (const [phase, length, clearance] of [[0,98,28],[1.7,112,46]]) {
+    const peak = (Math.PI / 2 + Math.PI - phase) / .00185;
+    for (let ms = -400; ms <= 400; ms += 10)
+      assert.ok(length * Math.cos(streetSwingAngle(peak + ms, phase)) < clearance);
+    assert.ok(length * Math.cos(streetSwingAngle((Math.PI - phase) / .00185, phase)) > clearance);
   }
 });

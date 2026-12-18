@@ -27,7 +27,7 @@ import meimeiRunArt from '../../Chapter 3 资产/office/characters/han-meimei-of
 import meimeiJumpArt from '../../Chapter 3 资产/office/characters/han-meimei-office-jump-4f-v1.png';
 import meimeiCrouchArt from '../../Chapter 3 资产/office/characters/han-meimei-office-crouch-4f-v1.png';
 import { applyHDCamera } from '../systems/Resolution';
-import { OFFICE_ROUTE as R, OFFICE_CHECKPOINTS as CP, OFFICE_LEDGES, OFFICE_DESKS, COLLAPSE, collapsePosition, paperStormFrame, resolveDeskMotion, CHAIR_SEAT, COMMUTERS, onChairSeat, landingSurface, glideStep, ropePoint, type OfficeStage, type OfficeCheckpoint } from '../gameplay/chapterThreeOffice';
+import { OFFICE_ROUTE as R, OFFICE_CHECKPOINTS as CP, OFFICE_LEDGES, OFFICE_DESKS, COLLAPSE, collapsePosition, paperStormFrame, resolveDeskMotion, CHAIR_SEAT, COMMUTERS, officeSteps, chairApproachSpeed, onChairSeat, landingSurface, glideStep, ropePoint, type OfficeStage, type OfficeCheckpoint } from '../gameplay/chapterThreeOffice';
 
 type Threat = { view: Phaser.GameObjects.Container; kind: 'person' | 'folder' | 'computer' | 'phone'; x: number; y: number; start: number; end: number; speed: number; phase: number; width: number; height: number; volleyIndex?: number };
 const INK = '#edf0e8';
@@ -51,6 +51,9 @@ export default class ChapterThreeOfficeScene extends Phaser.Scene {
   checkpoint: OfficeCheckpoint = 'badge';
   px = 180; py = 1050; vx = 0; vy = 0;
   private grounded = true;
+  private chairApproach = false;
+  private seatBrake = 0;
+  private useBuffer = 0;
   private coyote = 0; private jumpBuffer = 0; private invulnerable = 0;
   private elapsed = 0; private liftTime = 0; private ropeT = 0;
   private stormTime = 0;
@@ -105,7 +108,7 @@ export default class ChapterThreeOfficeScene extends Phaser.Scene {
     this.stage = 'badge'; this.checkpoint = 'badge'; this.px = 180; this.py = 1050;
     this.vx = this.vy = this.elapsed = this.deaths = this.invulnerable = 0;
     this.grounded = true; this.brush = false; this.threats = []; this.touch.clear();
-    this.heldJump = this.heldUse = false; this.coyote = this.jumpBuffer = 0;
+    this.heldJump = this.heldUse = false; this.seatBrake = this.useBuffer = this.coyote = this.jumpBuffer = 0;
     this.toast = ''; this.toastUntil = 0; this.liftTime = this.ropeT = 0;
     this.stormTime = 0;
     this.liftDoorOpen = false;
@@ -292,7 +295,7 @@ export default class ChapterThreeOfficeScene extends Phaser.Scene {
     if (this.stage === 'done') { this.scene.restart(); return; }
     const cp = CP[this.checkpoint]; this.px = cp.x; this.py = cp.y; this.vx = this.vy = 0;
     this.stage = this.checkpoint; this.grounded = true; this.invulnerable = 1.6;
-    this.jumpBuffer = this.coyote = 0; this.brush = false; this.paintbrush.setVisible(true);
+    this.chairApproach = false; this.seatBrake = this.useBuffer = this.jumpBuffer = this.coyote = 0; this.brush = false; this.paintbrush.setVisible(true);
     this.airPhase = 'waiting'; this.airTimer = .4; this.airMail.setVisible(false);
     if (this.checkpoint === 'office') this.stormTime = 0;
     if (this.checkpoint === 'roof') this.startCollapse();
@@ -301,20 +304,31 @@ export default class ChapterThreeOfficeScene extends Phaser.Scene {
     this.liftDoorOpen = this.checkpoint !== 'crowd' && this.checkpoint !== 'badge';
     this.liftImage.setTexture(`chapter3-office-${this.liftDoorOpen ? 'elevatorOpen' : 'elevator'}`, 'trim');
     this.actor.setVisible(true);
+    this.cameraX = this.px; this.cameraY = this.py - 124;
+    this.folder.rotation = 0;
     this.deaths++; this.notice('回到当前检查点 / Back to checkpoint');
   }
   update(_time: number, delta: number): void {
     if (!this.actor) return;
-    const dt = Math.min(delta / 1000, .033); this.elapsed += dt; this.invulnerable -= dt;
+    const { count, dt } = officeSteps(delta);
+    for (let i = 0; i < count && this.stage !== 'done'; i++) this.stepOffice(dt);
+    this.actor.setPosition(this.px, this.py);
+    this.drawActor(this.down('S', 'DOWN') && this.grounded && this.stage !== 'glide');
+    this.updateHud();
+  }
+  private stepOffice(dt: number) {
+    this.elapsed += dt; this.invulnerable -= dt;
     if (this.stage === 'office' || this.stormTime > 0) this.stormTime += dt;
     const jumpHeld = this.down('SPACE', 'W', 'UP'), useHeld = this.down('E');
-    const jump = jumpHeld && !this.heldJump, use = useHeld && !this.heldUse;
+    const jump = jumpHeld && !this.heldJump;
+    this.useBuffer = useHeld && !this.heldUse ? .22 : this.useBuffer - dt;
+    const use = this.useBuffer > 0;
     this.heldJump = jumpHeld; this.heldUse = useHeld;
     if (Phaser.Input.Keyboard.JustDown(this.keys.R)) this.respawn();
     const dx = Number(this.down('D', 'RIGHT')) - Number(this.down('A', 'LEFT'));
     const dy = Number(this.down('S', 'DOWN')) - Number(this.down('W', 'UP'));
     const duck = dy > 0 && this.grounded && this.stage !== 'glide';
-    if (this.stage === 'done') { this.drawActor(false); this.updateHud(); return; }
+
     if (this.stage === 'lift') {
       this.liftTime += dt;
       const t = Math.min(1, this.liftTime / 2.8); const ease = t * t * (3 - 2 * t);
@@ -340,13 +354,19 @@ export default class ChapterThreeOfficeScene extends Phaser.Scene {
     } else {
       const inCrowd = this.stage === 'crowd';
       this.vx = dx * (duck ? 125 : inCrowd ? 320 : 285);
+      if (this.chairApproach && !this.grounded && dx > 0) {
+        this.vx = chairApproachSpeed(this.px, this.py, this.vy);
+      }
       if (jump || (inCrowd && jumpHeld && this.grounded)) this.jumpBuffer = .18; else this.jumpBuffer -= dt;
       this.coyote = this.grounded ? .10 : this.coyote - dt;
       if (this.jumpBuffer > 0 && this.coyote > 0 && !duck) {
         const spring = this.stage === 'chair' && onChairSeat(this.px, this.py, this.grounded);
+        this.chairApproach = this.stage === 'chair' && !spring && this.px < CHAIR_SEAT.left && this.py >= R.upper;
         this.vy = spring ? -900 : inCrowd ? -680 : -565; this.grounded = false; this.coyote = 0; this.jumpBuffer = 0;
         if (spring) this.notice('弹簧起跳！向右登上文件夹 / Spring! Land on the folder.');
       }
+      this.seatBrake -= dt;
+      if (this.seatBrake > 0 && dx > 0 && onChairSeat(this.px, this.py, this.grounded)) this.vx = 0;
       const previousFeet = this.py;
       const previousX = this.px;
       this.px = Phaser.Math.Clamp(this.px + this.vx * dt, 35, R.width - 40);
@@ -357,26 +377,29 @@ export default class ChapterThreeOfficeScene extends Phaser.Scene {
       this.px = solid.x; this.py = solid.feet;
       if (solid.ceiling) this.vy = Math.max(0, this.vy);
       const surface = landingSurface(this.px, previousFeet, this.py);
-      if (surface && this.vy >= 0) { this.py = surface.top; this.vy = 0; this.grounded = true; }
+      if (surface && this.vy >= 0) { this.chairApproach = false; this.py = surface.top; this.vy = 0; this.grounded = true; }
       if (this.stage === 'badge' && use && Math.abs(this.px - 345) < 95) {
-        this.stage = 'crowd'; this.gate.setFillStyle(0x79b5a0); this.gate.setScale(1, .15);
+        this.useBuffer = 0; this.stage = 'crowd'; this.gate.setFillStyle(0x79b5a0); this.gate.setScale(1, .15);
         this.gateView.setAlpha(.35); this.badgeView.setVisible(false); this.save('crowd');
       }
+      if (this.stage === 'crowd' && !this.liftDoorOpen && this.px >= R.lift - 150) {
+        this.liftDoorOpen = true;
+        this.liftImage.setTexture('chapter3-office-elevatorOpen', 'trim');
+        this.toastUntil = 0;
+      }
       if (this.stage === 'crowd' && use && Math.abs(this.px - R.lift) < 85 && this.grounded) {
-        if (!this.liftDoorOpen) {
-          this.liftDoorOpen = true;
-          this.liftImage.setTexture('chapter3-office-elevatorOpen', 'trim');
-          this.notice('电梯开门了，再按 E 进入 / Doors open. Press E again to enter.');
-        } else {
-          this.stage = 'lift'; this.liftTime = 0; this.vx = this.vy = 0;
-          this.liftImage.setTexture('chapter3-office-elevator', 'trim');
-          this.actor.setVisible(false);
-        }
+        this.useBuffer = 0;
+        this.stage = 'lift'; this.liftTime = 0; this.vx = this.vy = 0;
+        this.liftImage.setTexture('chapter3-office-elevator', 'trim');
+        this.actor.setVisible(false);
       }
       if (this.stage === 'office' && this.px > 4110) { this.stage = 'chair'; this.save('chair'); }
-      if (this.stage === 'chair' && surface === CHAIR_SEAT && previousFeet < CHAIR_SEAT.top) this.notice('已踩上椅面，再按空格弹跳 / On the seat. Press Space to spring!');
+      if (this.stage === 'chair' && surface === CHAIR_SEAT && previousFeet < CHAIR_SEAT.top) {
+        this.seatBrake = .32;
+        this.notice('已踩上椅面，再按空格弹跳 / On the seat. Press Space to spring!');
+      }
       if (this.stage === 'chair' && surface?.top === 305 && this.px > 4430) { this.stage = 'glide'; this.grounded = false; this.vy = 0; this.airPhase = 'waiting'; this.airTimer = .4; }
-      if (this.stage === 'roof' && use && Math.abs(this.px - R.rope) < 105 && Math.abs(this.py - 478) < 95) {
+      if (this.stage === 'roof' && (use || useHeld) && Math.abs(this.px - R.rope) < 105 && Math.abs(this.py - 478) < 95) {
         this.stage = 'rope'; this.ropeT = 0; this.vx = this.vy = 0;
         this.collapseActive = false;
         this.notice('已抓住绳子，坍塌停止 / Rope secured. The collapse has stopped.');
@@ -394,7 +417,7 @@ export default class ChapterThreeOfficeScene extends Phaser.Scene {
     }
     this.animateThreats(dt, duck);
     this.updateCollapse(dt);
-    this.actor.setPosition(this.px, this.py); this.drawActor(duck);
+
     const cam = this.cameras.main;
     const viewW = cam.width / cam.zoom, viewH = cam.height / cam.zoom;
     const lookAhead = this.collapseActive ? .08 : .2;
@@ -402,7 +425,6 @@ export default class ChapterThreeOfficeScene extends Phaser.Scene {
     this.cameraY = Phaser.Math.Linear(this.cameraY, Phaser.Math.Clamp(this.py - viewH * .23, 60 + viewH / 2, 1280 - viewH / 2), 1 - Math.exp(-6 * dt));
     // centerOn accounts for Phaser's zoom origin; raw scroll coordinates do not.
     cam.centerOn(this.cameraX, this.cameraY);
-    this.updateHud();
   }
   private animateThreats(dt: number, duck: boolean) {
     this.wind.clear();
@@ -483,8 +505,10 @@ export default class ChapterThreeOfficeScene extends Phaser.Scene {
       }
     }
     this.cracks.clear();
+    if (!this.collapseFront) return;
     for (const tile of this.roofTiles) {
       if (this.collapseFront <= tile.left && tile.falling === 0) continue;
+      if (tile.falling >= 1.5) continue;
       tile.falling += dt;
       const t = tile.falling;
       tile.view.setPosition(tile.left - t * 15, tile.top + 100 * t + 450 * t * t)
@@ -534,10 +558,13 @@ export default class ChapterThreeOfficeScene extends Phaser.Scene {
     this.actor.alpha = this.invulnerable > 0 ? .5 + Math.sin(this.elapsed * 25) * .3 : 1;
   }
   private updateHud() {
-    this.heading.textContent = COPY[this.stage][0];
-    this.hint.textContent = this.elapsed < this.toastUntil ? this.toast : this.stage === 'crowd' && this.liftDoorOpen
+    const heading = COPY[this.stage][0];
+    const hint = this.elapsed < this.toastUntil ? this.toast : this.stage === 'crowd' && this.liftDoorOpen && this.px >= R.lift - 150
       ? '电梯已打开，按 E 进入 / Doors open. Press E to enter.' : COPY[this.stage][1];
-    this.tally.textContent = `检查点 ${Object.keys(CP).indexOf(this.checkpoint) + 1}/6 · 重试 ${this.deaths} · ${this.brush ? '画笔 ✓ / Brush' : '工牌 / ID badge'}${this.collapseActive ? ' · 身后坍塌中 / Collapse approaching' : ''} · Greybox v1`;
+    const tally = `检查点 ${Object.keys(CP).indexOf(this.checkpoint) + 1}/6 · 重试 ${this.deaths} · ${this.brush ? '画笔 ✓ / Brush' : '工牌 / ID badge'}${this.collapseActive ? ' · 身后坍塌中 / Collapse approaching' : ''}`;
+    if (this.heading.textContent !== heading) this.heading.textContent = heading;
+    if (this.hint.textContent !== hint) this.hint.textContent = hint;
+    if (this.tally.textContent !== tally) this.tally.textContent = tally;
   }
   private finish() {
     this.stage = 'done'; this.vx = this.vy = 0;

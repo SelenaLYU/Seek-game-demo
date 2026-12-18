@@ -86,3 +86,17 @@ export function ropePoint(progress: number) {
   const t = Math.max(0, Math.min(1, progress));
   return { x: OFFICE_ROUTE.rope + (OFFICE_ROUTE.ropeEnd - OFFICE_ROUTE.rope) * t, y: 420 + 510 * t };
 }
+
+// Keep the chair jump controllable from the checkpoint without snapping onto
+// the seat. Releasing right or jumping from the far side remains unassisted.
+export function chairApproachSpeed(x: number, feet: number, vy: number) {
+  if (x < CHAIR_SEAT.left - 65 || x >= CHAIR_SEAT.right || feet >= CHAIR_SEAT.top) return 285;
+  const remaining = (Math.sqrt(vy * vy + 2800 * (CHAIR_SEAT.top - feet)) - vy) / 1400;
+  return Math.min(285, Math.max(0, (OFFICE_ROUTE.chair - x) / Math.max(.016, remaining)));
+}
+
+export function officeSteps(deltaMs: number) {
+  const seconds = Math.min(.1, Math.max(0, deltaMs / 1000));
+  const count = Math.max(1, Math.ceil(seconds * 60));
+  return { count, dt: seconds / count };
+}

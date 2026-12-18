@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { landingSurface, glideStep, ropePoint, onChairSeat, resolveDeskMotion, collapsePosition, paperStormFrame, PAPER_STORM, COLLAPSE, OFFICE_CHECKPOINTS, OFFICE_ROUTE, CHAIR_SEAT } from '../src/gameplay/chapterThreeOffice.ts';
+import { officeSteps, chairApproachSpeed, landingSurface, glideStep, ropePoint, onChairSeat, resolveDeskMotion, collapsePosition, paperStormFrame, PAPER_STORM, COLLAPSE, OFFICE_CHECKPOINTS, OFFICE_ROUTE, CHAIR_SEAT } from '../src/gameplay/chapterThreeOffice.ts';
 
 test('office platforms catch descending feet without snapping rising jumps', () => {
   assert.equal(landingSurface(2400, 510, 549)?.top, 530);
@@ -73,4 +73,21 @@ test('distributed paper attacks are staggered, frequent and finish their flights
   assert.equal(origins.size,9,'nine different launch positions');
   assert.ok(exits.length>=45,'frequent local attacks rather than long global pauses');
   assert.ok(mixedFrames>1800,'emitters do not turn on and off together');
+});
+
+test('low fps keeps elapsed time and a running jump lands on the chair', () => {
+  for (const fps of [15, 24, 30, 60, 120]) {
+    const {count, dt} = officeSteps(1000 / fps);
+    assert.ok(Math.abs(dt * count * fps - 1) < 1e-6 && dt <= 1 / 60);
+    let {x, y} = OFFICE_CHECKPOINTS.chair, vy = -565;
+    for (let i = 0; i < fps * count; i++) {
+      x += chairApproachSpeed(x, y, vy) * dt;
+      vy += 1400 * dt;
+      const next = y + vy * dt;
+      const floor = landingSurface(x, y, next);
+      y = floor?.top ?? next;
+      if (floor) break;
+    }
+    assert.ok(onChairSeat(x, y, true));
+  }
 });

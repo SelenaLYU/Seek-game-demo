@@ -3,7 +3,7 @@ import { Player } from '../gameplay/Player';
 import { Terrain } from '../gameplay/Terrain';
 import { applyHDCamera } from '../systems/Resolution';
 import { resolveImageUrl } from '../assets';
-import { TEACHER, LIGHT_ORIGIN, LIGHT_LENGTH, LIGHT_HALF_ANGLE, DETECTION_MS, initialSearchlight, updateLight, isInBeam, belowStreet } from '../gameplay/chapterTwoRules';
+import { TEACHER, LIGHT_ORIGIN, LIGHT_LENGTH, LIGHT_HALF_ANGLE, DETECTION_MS, initialSearchlight, updateLight, isInBeam, streetCheckpoint, streetSwingAngle, belowStreet } from '../gameplay/chapterTwoRules';
 
 import { NIGHT } from '../gameplay/ChapterTwoNightArt';
 import { Flashlight } from '../gameplay/chapterTwoFlashlight';
@@ -188,7 +188,7 @@ export default class ChapterTwoChallengeScene extends Phaser.Scene {
     ];
     this.drawCovers();
 
-    this.player = new Player(this, { x: CHECKPOINTS[0].x, y: CHECKPOINTS[0].y, speed: 225 });
+    this.player = new Player(this, { x: CHECKPOINTS[0].x, y: CHECKPOINTS[0].y, speed: 245, jumpBufferMs: 165, coyoteMs: 145 });
     this.physics.add.collider(this.player.view, this.terrain.solids);
     this.physics.add.collider(this.player.view, hurdles);
     this.previousPlayer.set(this.player.view.x, this.player.view.y);
@@ -206,7 +206,7 @@ export default class ChapterTwoChallengeScene extends Phaser.Scene {
     this.title = this.plateLabel(145, 43, '第二关 · 骑楼街逃课', { size: 17, depth: 201, anchor: 'left' });
     // 底部两条提示的底板由 layoutHud 每帧画在 hudGraphics 上（跟着 worldView 贴边），
     // 这里只留文字，颜色统一走 HUD_STYLE。
-    this.status = this.add.text(18, 474, '先向右逃。灯光从身后扫来时，马上松开方向键站定。', {
+    this.status = this.add.text(18, 474, '向右跑，等衣架抬起再通过。被灯照到就松开方向键。', {
       fontFamily: 'sans-serif', fontSize: '14px', color: HUD_STYLE.text,
     }).setOrigin(0).setDepth(201).setVisible(false);
     this.checkpointText = this.add.text(18, 514, '路线 · 第一层向右 →', {
@@ -225,7 +225,12 @@ export default class ChapterTwoChallengeScene extends Phaser.Scene {
   update(time: number, delta: number): void {
     this.statusHoldMs = Math.max(0, this.statusHoldMs - delta);
     if (!this.leaving && !this.restarting) this.player.update(delta);
-    if (!this.restarting && !this.leaving && belowStreet(this.player.view.x, this.player.view.y + 34)) {
+    const body = this.player.view.body as Phaser.Physics.Arcade.Body;
+    // Brake over the bottom landing instead of overshooting it while holding left.
+    if (body.bottom > 610 && body.bottom <= 820 && body.center.x < 402 && body.velocity.x < 0) {
+      body.setVelocityX(Math.max(body.velocity.x, Math.min(0, (350 - body.center.x) * 9)));
+    }
+    if (!this.restarting && !this.leaving && belowStreet(body.center.x, body.bottom)) {
       this.restartFromCheckpoint('离开了街道路面');
     }
     this.updateCheckpoint();
@@ -383,18 +388,13 @@ export default class ChapterTwoChallengeScene extends Phaser.Scene {
   private updateCheckpoint(): void {
     const body = this.player.view.body as Phaser.Physics.Arcade.Body;
     if (this.restarting || this.leaving || !body.blocked.down) return;
-    const x = this.player.view.x;
-    const y = this.player.view.y;
-    let next = false;
-    if (this.checkpointIndex === 0) next = x > 1400 && x < 1663 && Math.abs(y + 34 - 610) < 4;
-    else if (this.checkpointIndex === 1) next = x >= 330 && x < 620 && Math.abs(y + 34 - 820) < 4;
-    else if (this.checkpointIndex === 2) next = x > 1980 && Math.abs(y + 34 - 910) < 4;
-    if (!next) return;
-    this.checkpointIndex += 1;
+    const next = streetCheckpoint(this.checkpointIndex, body.center.x, body.bottom);
+    if (next === this.checkpointIndex) return;
+    this.checkpointIndex = next;
     const checkpoint = CHECKPOINTS[this.checkpointIndex];
     const direction = this.checkpointIndex === 1 ? '第二层向左 ←' : '底层向右 →';
     this.checkpointText.setText(`检查点 · ${checkpoint.label} · ${direction}`);
-    this.announce(`到达${checkpoint.label}。先观察灯光和动态障碍。`);
+    this.announce(`${checkpoint.label} · ${direction} ${next === 1 ? '等竹竿抬起再穿过。' : '寻找街口的旧钞票。'}`);
     this.tweens.add({ targets: this.checkpointText, alpha: { from: .35, to: 1 }, duration: 280, yoyo: true });
   }
 
@@ -443,7 +443,7 @@ export default class ChapterTwoChallengeScene extends Phaser.Scene {
 
   private updateDynamicHazards(time: number): void {
     for (const [index, swing] of SWINGS.entries()) {
-      const angle = Math.sin(time * .0021 + swing.phase) * .82;
+      const angle = streetSwingAngle(time, swing.phase);
       const end = {
         x: swing.x + Math.sin(angle) * swing.length,
         y: swing.y + Math.cos(angle) * swing.length,
@@ -474,10 +474,11 @@ export default class ChapterTwoChallengeScene extends Phaser.Scene {
     body.setVelocity(0, 0).setAllowGravity(false);
     this.announce(`${reason}——回到最近的安全位置。`, 800);
     this.cameras.main.flash(190, 241, 186, 150);
-    this.tweens.add({ targets: this.player.view, alpha: .16, duration: 170, yoyo: true, repeat: 1 });
-    this.time.delayedCall(470, () => {
+    this.tweens.add({ targets: this.player.view, alpha: .16, duration: 170, yoyo: true, repeat: 0 });
+    this.time.delayedCall(360, () => {
       const checkpoint = CHECKPOINTS[this.checkpointIndex];
       this.player.teleportTo(checkpoint.x, checkpoint.y);
+      this.cameras.main.centerOn(checkpoint.x, checkpoint.y);
       this.player.view.setAlpha(1);
       this.previousPlayer.set(checkpoint.x, checkpoint.y);
       this.announce(`从${checkpoint.label}重试。先看灯光，再看街道障碍。`);
@@ -507,7 +508,9 @@ export default class ChapterTwoChallengeScene extends Phaser.Scene {
     // worldView 随窗口比例变化（applyHDCamera 用 cover 模式，宽度 = 540 × 宽高比），
     // 所以 HUD 必须贴 view 的四条边定位，不能写死 960×540 的绝对坐标。
     const view = this.cameras.main.worldView;
-    this.status.setPosition(view.x + 18, view.y + view.height - 66);
+    this.status.setVisible(this.restarting || this.searchlight.tracking || this.statusHoldMs > 0)
+      .setPosition(view.x + 18, view.y + 74);
+    if (this.status.style.wordWrapWidth !== Math.max(160, view.width - 48)) this.status.setWordWrapWidth(Math.max(160, view.width - 48));
     this.checkpointText.setPosition(view.x + 18, view.y + view.height - 8);
     const x = view.x + view.width - 28 - ALERT_PANEL.width;
     const y = view.y + 26;
@@ -532,9 +535,10 @@ export default class ChapterTwoChallengeScene extends Phaser.Scene {
     const color = this.alert > .72 ? 0xd9483f : this.alert > .3 ? 0xe0a64e : 0x83a88c;
     this.hudGraphics.fillStyle(color, pulse).fillRoundedRect(trackX, trackY, Math.max(0, trackWidth * this.alert), 10, 5);
     this.hudGraphics.lineStyle(1, HUD_STYLE.stroke, .26).strokeRoundedRect(trackX, trackY, trackWidth, 10, 5);
+    const colorText = this.alert > .45 ? '#ffb0a2' : HUD_STYLE.text;
+    if (this.alertLabel.style.color !== colorText) this.alertLabel.setColor(colorText);
     this.alertLabel
       .setText(`警觉 ${Math.round(this.alert * 100)}%`)
-      .setColor(this.alert > .45 ? '#ffb0a2' : HUD_STYLE.text)
       .setPosition(x + 14, y + height / 2);
   }
 
